@@ -46,6 +46,11 @@ async function findGeniusTwin(artist, title) {
   }
 }
 
+// Temps laissé aux sources de texte quand le widget Genius est en réserve.
+const TEXT_BUDGET_MS = 5000;
+const TIMED_OUT = Symbol('timeout');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 module.exports = async (req, res) => {
   const { artist, title, url, id, sources } = req.query;
   // Durée du morceau qui joue sur Spotify (secondes) : aide à choisir la
@@ -64,18 +69,53 @@ module.exports = async (req, res) => {
   // les bases de paroles n'ont pas.
   const ctx = {};
   const dur = duration > 0 && duration < 3600 ? duration : null;
-  let result = await fetchLyricsAny(artist, title, enabledKeys, ctx, dur);
 
-  // Pas de version synchronisée : dernier essai avec l'écriture de Genius
-  // (seulement pour LRCLIB, seule source à avoir la synchro).
-  const lrclibOn = !enabledKeys || enabledKeys.includes('lrclib');
-  // Inutile si LRCLIB vient de refuser (limite de débit) : ce serait pareil.
-  if (lrclibOn && !ctx.failed && !(result && (result.synced || result.instrumental))) {
-    const twin = await findGeniusTwin(artist, title);
-    if (twin) {
-      const alt = await fetchLyricsAny(twin.artist, twin.title, ['lrclib'], ctx, dur);
-      if (alt && (alt.synced || alt.instrumental || !result)) result = alt;
+  // Chanson issue de la recherche Genius : son widget officiel est demandé
+  // tout de suite, en parallèle. S'il faut s'y rabattre, il est déjà prêt,
+  // au lieu d'être demandé seulement après l'échec de toutes les sources.
+  const geniusPromise = id ? fetchGeniusSong(id) : null;
+
+  const textPromise = (async () => {
+    let found = await fetchLyricsAny(artist, title, enabledKeys, ctx, dur);
+    // Pas de version synchronisée : dernier essai avec l'écriture de Genius
+    // (seulement pour LRCLIB, seule source à avoir la synchro). Inutile quand
+    // le titre vient déjà de Genius (id fourni), ou si LRCLIB vient de
+    // refuser (limite de débit) : ce serait pareil.
+    const lrclibOn = !enabledKeys || enabledKeys.includes('lrclib');
+    if (!id && lrclibOn && !ctx.failed && !(found && (found.synced || found.instrumental))) {
+      const twin = await findGeniusTwin(artist, title);
+      if (twin) {
+        const alt = await fetchLyricsAny(twin.artist, twin.title, ['lrclib'], ctx, dur);
+        if (alt && (alt.synced || alt.instrumental || !found)) found = alt;
+      }
     }
+    return found;
+  })();
+
+  let result;
+  if (geniusPromise) {
+    // Avec le widget Genius en réserve, on n'attend pas indéfiniment les
+    // sources lentes (certaines mettent plusieurs secondes à échouer).
+    const raced = await Promise.race([textPromise, sleep(TEXT_BUDGET_MS).then(() => TIMED_OUT)]);
+    if (raced === TIMED_OUT) {
+      const genius = await geniusPromise;
+      if (genius.embedHtml) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({
+          lyrics: null,
+          embedHtml: genius.embedHtml,
+          geniusUrl: url && url.startsWith('https://genius.com/') ? url : null,
+          // Les sources n'ont pas fini : la page peut encore tenter de trouver
+          // une version synchronisée de son côté.
+          retryable: true,
+        });
+      }
+      result = await textPromise;
+    } else {
+      result = raced;
+    }
+  } else {
+    result = await textPromise;
   }
 
   // Une réponse trouvée est mise en cache par Vercel : rouvrir la chanson
@@ -107,7 +147,7 @@ module.exports = async (req, res) => {
 
   // Aucune source texte n'a trouvé la chanson : on propose le widget Genius
   // officiel si on a l'id de la chanson (résultat issu de la recherche Genius).
-  const genius = await fetchGeniusSong(id);
+  const genius = geniusPromise ? await geniusPromise : {};
   if (genius.instrumental) {
     return res.status(200).json({ lyrics: null, instrumental: true, source: 'genius' });
   }

@@ -803,7 +803,12 @@ function showGeniusLink(url) {
 // préchargement en arrière-plan, qui n'est jamais périmé.
 const isStale = (token) => token !== null && token !== lyricsToken;
 
-async function fetchLyricsData(params, token) {
+// Renvoie { res, data } tout de suite, et, quand la réponse n'a pas de
+// version synchronisée, `upgrade` : une promesse de paroles synchronisées
+// trouvées par le navigateur (ou null). On affiche sans l'attendre, et on
+// remplace dès qu'elle arrive. waitForSynced : l'attendre quand même (pour
+// un préchargement, qui se fait de toute façon en arrière-plan).
+async function fetchLyricsData(params, token, { waitForSynced = false } = {}) {
   const result = await fetchLyricsFromServer(params, token);
   const { res, data } = result;
   if (!res.ok || data.syncedLyrics || data.instrumental || isStale(token)) return result;
@@ -812,18 +817,33 @@ async function fetchLyricsData(params, token) {
   // lui-même à LRCLIB. Le serveur du site partage son adresse avec beaucoup
   // d'autres sur Vercel et LRCLIB le limite souvent (429) ; le navigateur,
   // lui, passe par la connexion de l'utilisateur.
-  const synced = await fetchSyncedFromBrowser(
+  const upgrade = fetchSyncedFromBrowser(
     params.get('artist'), params.get('title'), Number(params.get('duration')) || null
-  );
-  if (!synced || isStale(token)) return result;
-  return { res, data: { ...synced, source: 'lrclib' } };
+  ).then((synced) => (synced && !isStale(token) ? { ...synced, source: 'lrclib' } : null));
+  if (!waitForSynced) return { ...result, upgrade };
+  const synced = await upgrade;
+  return synced ? { res, data: synced } : result;
+}
+
+// Remplace l'affichage par la version synchronisée trouvée par le
+// navigateur, si elle arrive pendant qu'on est toujours sur cette chanson.
+function applyUpgradeWhenReady(upgrade, token) {
+  if (!upgrade) return;
+  upgrade.then((synced) => {
+    if (!synced || token !== lyricsToken) return;
+    hideGeniusEmbed();
+    showGeniusLink(null);
+    applyLyricsPayload(synced);
+  });
 }
 
 async function fetchLyricsFromServer(params, token) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`/api/lyrics?${params.toString()}`);
     const data = await res.json();
-    const missing = res.ok && !data.lyrics && !data.instrumental;
+    // Nouvel essai seulement s'il n'y a rien à montrer : avec le widget
+    // Genius, on l'affiche tout de suite plutôt que de faire attendre.
+    const missing = res.ok && !data.lyrics && !data.instrumental && !data.embedHtml;
     if (!missing || !data.retryable || attempt > 0 || isStale(token)) return { res, data };
     await new Promise((ok) => setTimeout(ok, 1500));
     if (isStale(token)) return { res, data };
@@ -952,8 +972,9 @@ async function loadLyrics(song) {
   if (song.durationMs) params.set('duration', String(Math.round(song.durationMs / 1000)));
 
   try {
-    const { res, data } = await fetchLyricsData(params, token);
+    const { res, data, upgrade } = await fetchLyricsData(params, token);
     if (token !== lyricsToken) return;
+    applyUpgradeWhenReady(upgrade, token);
 
     if (!res.ok) {
       renderLyrics(data.error || 'Erreur lors du chargement des paroles.');
@@ -972,7 +993,6 @@ async function loadLyrics(song) {
 
     if (data.embedHtml) {
       renderLyrics('');
-      if (data.retryable) showLyricsRetry(() => loadLyrics(song));
       renderGeniusEmbed(data.embedHtml);
       showGeniusLink(data.geniusUrl);
       updateSyncBar(); // aucune version horodatée ici non plus
@@ -1359,7 +1379,6 @@ const SETTINGS_SOURCES_KEY = 'pstparoles_sources';
 const AVAILABLE_SOURCES = [
   { key: 'lrclib', label: 'LRCLIB', badge: 'Le plus complet' },
   { key: 'lyricsovh', label: 'lyrics.ovh' },
-  { key: 'textyl', label: 'Textyl' },
   { key: 'lyrist', label: 'Lyrist' },
   { key: 'chartlyrics', label: 'ChartLyrics' },
 ];
@@ -2300,8 +2319,12 @@ async function followPlayingTrack(state) {
   if (ready) return;
 
   try {
-    const data = (await prefetched)
-      || (await fetchLyricsData(followLyricsParams(state.title, state.artist, state.durationMs), token)).data;
+    let data = await prefetched;
+    if (!data) {
+      const fetched = await fetchLyricsData(followLyricsParams(state.title, state.artist, state.durationMs), token);
+      data = fetched.data;
+      applyUpgradeWhenReady(fetched.upgrade, token);
+    }
     if (token !== lyricsToken) return;
     showFollowedLyrics(data, state);
   } catch (err) {
@@ -2411,7 +2434,7 @@ function maybePrefetchNext(state) {
     if (key === trackKey(state.title, state.artist)) return;
     if (prefetchedLyrics.has(key)) return;
     const params = followLyricsParams(next.title, next.artist, next.durationMs);
-    prefetchedLyrics.set(key, fetchLyricsData(params, null)
+    prefetchedLyrics.set(key, fetchLyricsData(params, null, { waitForSynced: true })
       .then(({ res, data }) => (res.ok && (data.lyrics || data.instrumental) ? data : null))
       .catch(() => null));
     // On ne garde que les derniers préchargements.

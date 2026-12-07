@@ -121,7 +121,6 @@ data class LyricsSource(val key: String, val label: String, val badge: String? =
 val AVAILABLE_SOURCES = listOf(
     LyricsSource("lrclib", "LRCLIB", "Le plus complet"),
     LyricsSource("lyricsovh", "lyrics.ovh"),
-    LyricsSource("textyl", "Textyl"),
     LyricsSource("lyrist", "Lyrist"),
     LyricsSource("chartlyrics", "ChartLyrics"),
 )

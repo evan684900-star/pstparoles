@@ -2338,6 +2338,12 @@ function showFollowedLyrics(data, state) {
     applyLyricsPayload(data);
   } else if (data.instrumental) {
     showInstrumental();
+  } else if (data.embedHtml) {
+    // Aucune source n'a le texte : le widget officiel de Genius.
+    renderLyrics('');
+    renderGeniusEmbed(data.embedHtml);
+    showGeniusLink(data.geniusUrl);
+    updateSyncBar();
   } else {
     renderLyrics("Paroles introuvables pour cette chanson.");
     if (data.retryable) showLyricsRetry(() => { currentSong = null; followPlayingTrack(state); });
@@ -2435,7 +2441,7 @@ function maybePrefetchNext(state) {
     if (prefetchedLyrics.has(key)) return;
     const params = followLyricsParams(next.title, next.artist, next.durationMs);
     prefetchedLyrics.set(key, fetchLyricsData(params, null, { waitForSynced: true })
-      .then(({ res, data }) => (res.ok && (data.lyrics || data.instrumental) ? data : null))
+      .then(({ res, data }) => (res.ok && (data.lyrics || data.instrumental || data.embedHtml) ? data : null))
       .catch(() => null));
     // On ne garde que les derniers préchargements.
     while (prefetchedLyrics.size > 4) prefetchedLyrics.delete(prefetchedLyrics.keys().next().value);

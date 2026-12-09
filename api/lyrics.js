@@ -23,10 +23,11 @@ async function fetchGeniusSong(songId) {
   }
 }
 
-// Le même morceau tel que Genius l'écrit. Le suivi Spotify passe le titre et
-// l'artiste de Spotify ; la recherche du site, ceux de Genius. Quand le
-// premier ne mène pas à une version synchronisée, on essaie le second, pour
-// que les deux chemins trouvent la même chose.
+// Le même morceau tel que Genius l'écrit, avec son id et sa page. Le suivi
+// Spotify passe le titre et l'artiste de Spotify ; la recherche du site,
+// ceux de Genius. Quand le premier ne mène pas à une version synchronisée,
+// on essaie le second, pour que les deux chemins trouvent la même chose ; et
+// si aucune source n'a le texte, son id donne le widget Genius.
 async function findGeniusTwin(artist, title) {
   if (!GENIUS_ACCESS_TOKEN) return null;
   try {
@@ -36,11 +37,9 @@ async function findGeniusTwin(artist, title) {
       timeout: 6000,
     }, null, 'Genius');
     const hits = (res.data.response.hits || []).map((h) => h.result).filter((s) => s && s.primary_artist);
-    const twin = hits
-      .map((s) => ({ artist: s.primary_artist.name, title: s.title }))
-      .find((s) => looseMatchSong(s, { artist, title }));
-    if (!twin || (twin.artist === artist && twin.title === title)) return null;
-    return twin;
+    return hits
+      .map((s) => ({ artist: s.primary_artist.name, title: s.title, id: s.id, url: s.url }))
+      .find((s) => looseMatchSong(s, { artist, title })) || null;
   } catch (err) {
     return null;
   }
@@ -75,6 +74,10 @@ module.exports = async (req, res) => {
   // au lieu d'être demandé seulement après l'échec de toutes les sources.
   const geniusPromise = id ? fetchGeniusSong(id) : null;
 
+  // Fiche Genius retrouvée pour un morceau venu de Spotify (pas d'id fourni).
+  let twin = null;
+  let twinLooked = false; // recherche faite, même sans résultat : pas de doublon
+
   const textPromise = (async () => {
     let found = await fetchLyricsAny(artist, title, enabledKeys, ctx, dur);
     // Pas de version synchronisée : dernier essai avec l'écriture de Genius
@@ -83,8 +86,9 @@ module.exports = async (req, res) => {
     // refuser (limite de débit) : ce serait pareil.
     const lrclibOn = !enabledKeys || enabledKeys.includes('lrclib');
     if (!id && lrclibOn && !ctx.failed && !(found && (found.synced || found.instrumental))) {
-      const twin = await findGeniusTwin(artist, title);
-      if (twin) {
+      twin = await findGeniusTwin(artist, title);
+      twinLooked = true;
+      if (twin && !(twin.artist === artist && twin.title === title)) {
         const alt = await fetchLyricsAny(twin.artist, twin.title, ['lrclib'], ctx, dur);
         if (alt && (alt.synced || alt.instrumental || !found)) found = alt;
       }
@@ -123,10 +127,9 @@ module.exports = async (req, res) => {
   // sources ce jour-là. Un échec n'est jamais mis en cache, ni une version
   // sans synchro obtenue pendant une panne de LRCLIB (la synchro existe
   // peut-être, elle n'a juste pas pu être récupérée).
+  const CACHED = 'public, s-maxage=86400, stale-while-revalidate=604800';
   const cacheable = result && (result.synced || result.instrumental || !ctx.failed);
-  res.setHeader('Cache-Control', cacheable
-    ? 'public, s-maxage=86400, stale-while-revalidate=604800'
-    : 'no-store');
+  res.setHeader('Cache-Control', cacheable ? CACHED : 'no-store');
 
   if (result && result.instrumental) {
     return res.status(200).json({ lyrics: null, instrumental: true, source: result.source });
@@ -146,16 +149,32 @@ module.exports = async (req, res) => {
   }
 
   // Aucune source texte n'a trouvé la chanson : on propose le widget Genius
-  // officiel si on a l'id de la chanson (résultat issu de la recherche Genius).
-  const genius = geniusPromise ? await geniusPromise : {};
+  // officiel. Avec l'id de la recherche Genius, il est déjà demandé ; pour un
+  // morceau venu de Spotify (suivi, préchargement), on retrouve sa fiche
+  // Genius d'abord — même si LRCLIB était en panne, Genius n'en dépend pas.
+  let genius = {};
+  let geniusUrl = url && url.startsWith('https://genius.com/') ? url : null;
+  if (geniusPromise) {
+    genius = await geniusPromise;
+  } else {
+    if (!twinLooked) twin = await findGeniusTwin(artist, title);
+    if (twin && twin.id) {
+      genius = await fetchGeniusSong(twin.id);
+      if (twin.url && twin.url.startsWith('https://genius.com/')) geniusUrl = twin.url;
+    }
+  }
   if (genius.instrumental) {
     return res.status(200).json({ lyrics: null, instrumental: true, source: 'genius' });
   }
 
+  // Le widget d'une chanson ne change pas : il est gardé en mémoire comme des
+  // paroles trouvées (sauf si une source était en panne, le texte existe
+  // peut-être).
+  if (genius.embedHtml && !ctx.failed) res.setHeader('Cache-Control', CACHED);
   return res.status(200).json({
     lyrics: null,
     embedHtml: genius.embedHtml || null,
-    geniusUrl: url && url.startsWith('https://genius.com/') ? url : null,
+    geniusUrl,
     // Une source était en panne : "introuvable" n'est peut-être que passager.
     retryable: !!ctx.failed,
   });

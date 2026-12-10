@@ -561,7 +561,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     openResult(match)
                 } else {
                     openSong(
-                        match.toSong().copy(thumbnail = match.thumbnail ?: state.coverUrl),
+                        match.toSong().copy(thumbnail = match.thumbnail ?: state.coverUrl, spotifyUrl = state.trackUrl),
                         preloadedLyrics = match.lyrics?.takeIf { match.source == "lyricsovh" },
                         durationMs = state.durationMs,
                     )
@@ -685,7 +685,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (current != null && tracksMatch(state.title, current.title) && artistsMatch(state.artist, current.artist)) return
 
         val primaryArtist = state.artist.split(',').first().trim()
-        val newSong = Song(primaryArtist, state.title, state.coverUrl, source = "spotify", displayArtist = state.artist)
+        val newSong = Song(primaryArtist, state.title, state.coverUrl, source = "spotify", displayArtist = state.artist, spotifyUrl = state.trackUrl)
         resetSongState(newSong)
         swipeDirection = if (System.currentTimeMillis() - lastSkipBackAt < 6_000) -1 else 1
         trackSwipe++

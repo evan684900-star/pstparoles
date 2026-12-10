@@ -22,6 +22,8 @@ data class Song(
     val displayArtist: String? = null,
     /** Identifiant Genius de l'artiste : rend son nom cliquable vers sa discographie. */
     val artistId: Long? = null,
+    /** Lien exact du morceau dans Spotify, quand il vient de Spotify. */
+    val spotifyUrl: String? = null,
 )
 
 @Serializable

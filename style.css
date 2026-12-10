@@ -1086,6 +1086,26 @@ body.concert .lyr-tr { font-size: .5em; }
 }
 
 #lyrics-link { margin-top: 20px; }
+
+/* Lien vers le morceau dans Spotify (demandé par la charte Spotify) : logo
+   vert sur fond noir, texte simple, sous les paroles. */
+#spotify-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+  padding: 10px 18px 10px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #000;
+  color: #fff;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+#spotify-open svg { color: #1ed760; flex-shrink: 0; }
+#spotify-open:hover { border-color: rgba(255,255,255,.3); }
+#spotify-open.hidden { display: none; }
 .lyrics-retry {
   margin-top: 14px;
   padding: 9px 18px;
@@ -1271,6 +1291,7 @@ body.concert .song-head,
 body.concert #sync-bar,
 body.concert #genius-embed-wrapper,
 body.concert #lyrics-link,
+body.concert #spotify-open,
 body.concert .back { display: none !important; }
 
 /* L'animation d'apparition de la vue laisse une transformation en place :

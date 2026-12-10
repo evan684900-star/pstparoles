@@ -161,6 +161,7 @@ class SpotifyRepo(private val prefs: Prefs, private val api: PstApi) {
                         durationMs = item["duration_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
                         isPlaying = json["is_playing"]?.jsonPrimitive?.booleanOrNull ?: false,
                         anchoredAtMs = receivedAt,
+                        trackUrl = (item["external_urls"] as? JsonObject)?.get("spotify")?.jsonPrimitive?.content,
                     )
                 }
             } catch (e: Exception) {

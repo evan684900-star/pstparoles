@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +92,7 @@ import com.pstparoles.app.core.findLineIndexAt
 import com.pstparoles.app.core.formatMs
 import com.pstparoles.app.core.formatOffset
 import com.pstparoles.app.data.ArtistInfo
+import com.pstparoles.app.data.Song
 import com.pstparoles.app.data.TRANSLATE_LANGUAGES
 import com.pstparoles.app.data.sourceLabel
 import com.pstparoles.app.ui.LyricsContent
@@ -249,6 +251,7 @@ fun LyricsScreen(vm: MainViewModel, onConnectSpotify: () -> Unit) {
             lyricsItems(vm, activeIndex, textSizeSp, swipeModifier)
 
             if (!vm.concert) {
+                item(key = "spotify-open") { SpotifyOpenButton(song) }
                 item(key = "footer") {
                     Text(
                         "Recherche via l'API Genius · Paroles via LRCLIB, lyrics.ovh & plus",
@@ -884,4 +887,31 @@ private fun syncOffsetDescription(ms: Int): String {
     val seconds = String.format(java.util.Locale.FRANCE, "%.1f", kotlin.math.abs(ms) / 1000.0)
     // Sur sa propre ligne, avec une espace insécable pour garder "1,5 s" d'un bloc.
     return if (ms > 0) "\nMusique en avance de $seconds\u00A0s" else "\nParoles en avance de $seconds\u00A0s"
+}
+
+/**
+ * « Écouter sur Spotify » sous les paroles (demandé par la charte Spotify) :
+ * le lien exact du morceau quand il vient de Spotify, sinon une recherche
+ * Spotify de l'artiste et du titre. Rien à charger, il ne retarde rien.
+ */
+@Composable
+private fun SpotifyOpenButton(song: Song) {
+    val uriHandler = LocalUriHandler.current
+    val url = song.spotifyUrl?.takeIf { it.startsWith("https://open.spotify.com/") }
+        ?: ("https://open.spotify.com/search/" + Uri.encode("${song.artist.split(',').first().trim()} ${song.title}"))
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .padding(top = 28.dp)
+            .clip(shape)
+            .border(1.dp, Pst.line, shape)
+            .background(Color.Black)
+            .clickable { runCatching { uriHandler.openUri(url) } }
+            .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PstIcons.Spotify, contentDescription = null, tint = Color(0xFF1ED760), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Écouter sur Spotify", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
 }

@@ -923,6 +923,20 @@ function scrollToLyricsTop() {
   window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
 }
 
+// Bouton « Écouter sur Spotify » sous les paroles : le lien exact du morceau
+// quand il vient de Spotify, sinon une recherche Spotify de l'artiste et du
+// titre. Rien à charger : il apparaît en même temps que la chanson, sans
+// retarder les paroles.
+const spotifyOpenLink = document.getElementById('spotify-open');
+
+function updateSpotifyOpenLink(trackUrl) {
+  if (!currentSong) { spotifyOpenLink.classList.add('hidden'); return; }
+  const exact = trackUrl && /^https:\/\/open\.spotify\.com\//.test(trackUrl) ? trackUrl : null;
+  const query = `${currentSong.artist.split(',')[0].trim()} ${currentSong.title}`;
+  spotifyOpenLink.href = exact || `https://open.spotify.com/search/${encodeURIComponent(query)}`;
+  spotifyOpenLink.classList.remove('hidden');
+}
+
 // Chaque chargement de paroles reçoit un numéro : une réponse arrivée après
 // qu'on a ouvert une autre chanson est ignorée au lieu d'écraser l'écran.
 let lyricsToken = 0;
@@ -930,6 +944,7 @@ let lyricsToken = 0;
 async function loadLyrics(song) {
   const token = ++lyricsToken;
   currentSong = { artist: song.artist, title: song.title, thumbnail: song.thumbnail || null, id: song.id || null };
+  updateSpotifyOpenLink(song.spotifyUrl);
 
   lyricsTitle.textContent = song.title;
   const artistName = song.artistId
@@ -1261,6 +1276,7 @@ function renderLibrary() {
 function loadFromLibrary(item) {
   lyricsToken++;
   currentSong = { artist: item.artist, title: item.title, thumbnail: item.thumbnail };
+  updateSpotifyOpenLink(null);
 
   lyricsTitle.textContent = item.title;
   lyricsArtist.innerHTML = `${escapeHtml(item.artist)} · <em>Bibliothèque</em>`;
@@ -1716,6 +1732,8 @@ async function fetchPlaybackState() {
   return {
     title: data.item.name,
     artist: data.item.artists.map((a) => a.name).join(', '),
+    // Lien vers le morceau dans Spotify (bouton sous les paroles).
+    trackUrl: (data.item.external_urls && data.item.external_urls.spotify) || null,
     progressMs: (data.progress_ms || 0) + latencyCompensationMs,
     durationMs: data.item.duration_ms || 0,
     coverUrl: (data.item.album && data.item.album.images && data.item.album.images[0] && data.item.album.images[0].url) || null,
@@ -1888,7 +1906,7 @@ spotifyNowPlayingBtn.addEventListener('click', async () => {
       const ranked = [match, ...results.filter((r) => r !== match)];
       lastResults = ranked;
       renderResults(ranked);
-      loadLyrics({ ...match, thumbnail: match.thumbnail || track.coverUrl, durationMs: track.durationMs });
+      loadLyrics({ ...match, thumbnail: match.thumbnail || track.coverUrl, durationMs: track.durationMs, spotifyUrl: track.trackUrl });
     } else {
       // Aucun résultat de ces artistes : on ouvre le morceau directement avec
       // les informations de Spotify, comme le suivi.
@@ -1953,6 +1971,7 @@ async function refreshPlaybackAnchor() {
     isPlaying: state.isPlaying,
     title: state.title,
     artist: state.artist,
+    trackUrl: state.trackUrl || null,
   };
 
   spotifyProgressTrack.textContent = `${state.title} — ${state.artist}`;
@@ -2290,6 +2309,7 @@ async function followPlayingTrack(state) {
   const token = ++lyricsToken;
   const primaryArtist = state.artist.split(',')[0].trim();
   currentSong = { artist: primaryArtist, title: state.title, thumbnail: state.coverUrl || null, id: null };
+  updateSpotifyOpenLink(state.trackUrl);
 
   // Le morceau précédent glisse hors de l'écran, le nouveau arrive de l'autre côté.
   const direction = swipeDirection();

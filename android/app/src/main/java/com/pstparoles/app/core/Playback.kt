@@ -14,6 +14,8 @@ data class PlaybackState(
     val durationMs: Long,
     val isPlaying: Boolean,
     val anchoredAtMs: Long,
+    /** Lien du morceau dans Spotify (bouton « Écouter sur Spotify »). */
+    val trackUrl: String? = null,
 ) {
     fun estimatedProgress(nowMs: Long): Long {
         if (!isPlaying) return progressMs
